@@ -23,6 +23,7 @@ from app.models import (
 from app.services.acar_import import AcarImportError, import_acar, parse_upload
 from app.services.backup_export import build_full_backup
 from app.services.record_deletion import delete_expense, delete_fuel_log
+from app.services.telemetry import apply_vehicle_telemetry, create_charging_session_from_payload
 from app.services.tessie import TessieService
 from app.services.uploads import INLINE_EXTENSIONS, SCRIPTLESS_EXTENSIONS, extension_of
 from app.services.backup_restore import (
@@ -450,7 +451,8 @@ def api_create_vehicle():
         registration=data.get('registration'),
         vin=data.get('vin'),
         fuel_type=data.get('fuel_type', 'petrol'),
-        tank_capacity=data.get('tank_capacity')
+        tank_capacity=data.get('tank_capacity'),
+        battery_capacity=data.get('battery_capacity'),
     )
 
     db.session.add(vehicle)
@@ -508,6 +510,8 @@ def api_update_vehicle(vehicle_id):
         vehicle.fuel_type = data['fuel_type']
     if 'tank_capacity' in data:
         vehicle.tank_capacity = data['tank_capacity']
+    if 'battery_capacity' in data:
+        vehicle.battery_capacity = data['battery_capacity']
     if 'is_active' in data:
         vehicle.is_active = data['is_active']
 
@@ -533,6 +537,29 @@ def api_delete_vehicle(vehicle_id):
     db.session.commit()
 
     return jsonify({'success': True, 'message': 'Vehicle deleted'})
+
+
+@bp.route('/v1/vehicles/<int:vehicle_id>/telemetry', methods=['POST'])
+@api_auth_required
+def api_update_vehicle_telemetry(vehicle_id):
+    """Push live telemetry (odometer, battery %, range, charging state) for a vehicle."""
+    user = get_api_user()
+    vehicle = db.get_or_404(Vehicle, vehicle_id)
+
+    if vehicle not in user.get_all_vehicles():
+        return jsonify({'error': 'Vehicle not found or access denied', 'code': 'not_found'}), 404
+
+    data = request.get_json(silent=True)
+    ok, error = apply_vehicle_telemetry(vehicle, data, default_source='API')
+    if not ok:
+        return jsonify({'error': error, 'code': 'validation_error'}), 400
+
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'vehicle_id': vehicle.id,
+        'telemetry': vehicle.to_dict()['telemetry'],
+    }), 200
 
 
 # =============================================================================
@@ -1238,7 +1265,7 @@ def api_create_charging_session(vehicle_id):
 
     Required fields: date
     Optional fields: start_time, end_time, odometer, kwh_added, start_soc, end_soc,
-    cost_per_kwh, total_cost, charger_type, location, network, notes
+    cost_per_kwh, total_cost, charger_type, location, network, external_id, notes
     """
     user = get_api_user()
     vehicle = db.get_or_404(Vehicle, vehicle_id)
@@ -1246,61 +1273,13 @@ def api_create_charging_session(vehicle_id):
     if vehicle not in user.get_all_vehicles():
         return jsonify({'error': 'Vehicle not found or access denied', 'code': 'not_found'}), 404
 
-    data = request.get_json()
-    if not data:
-        return jsonify({'error': 'JSON body required', 'code': 'invalid_request'}), 400
+    data = request.get_json(silent=True)
+    session, created, error = create_charging_session_from_payload(vehicle, user, data)
+    if error is not None:
+        message, code, status = error
+        return jsonify({'error': message, 'code': code}), status
 
-    if not data.get('date'):
-        return jsonify({'error': 'date is required (YYYY-MM-DD)', 'code': 'validation_error'}), 400
-
-    try:
-        date = datetime.strptime(data['date'], '%Y-%m-%d').date()
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Invalid date format. Use YYYY-MM-DD', 'code': 'validation_error'}), 400
-
-    if data.get('charger_type'):
-        valid_charger_types = [c[0] for c in CHARGER_TYPES]
-        if data['charger_type'] not in valid_charger_types:
-            return jsonify({
-                'error': f'charger_type must be one of: {", ".join(valid_charger_types)}',
-                'code': 'validation_error'
-            }), 400
-
-    try:
-        start_time = _parse_api_time(data['start_time']) if data.get('start_time') else None
-        end_time = _parse_api_time(data['end_time']) if data.get('end_time') else None
-    except ValueError:
-        return jsonify({'error': 'Invalid time format. Use HH:MM', 'code': 'validation_error'}), 400
-
-    try:
-        session = ChargingSession(
-            vehicle_id=vehicle_id,
-            user_id=user.id,
-            date=date,
-            start_time=start_time,
-            end_time=end_time,
-            odometer=parse_decimal(data.get('odometer')),
-            kwh_added=parse_decimal(data.get('kwh_added')),
-            start_soc=int(data['start_soc']) if data.get('start_soc') is not None else None,
-            end_soc=int(data['end_soc']) if data.get('end_soc') is not None else None,
-            cost_per_kwh=parse_decimal(data.get('cost_per_kwh')),
-            total_cost=parse_decimal(data.get('total_cost')),
-            charger_type=data.get('charger_type'),
-            location=data.get('location'),
-            network=data.get('network'),
-            notes=data.get('notes')
-        )
-    except (TypeError, ValueError):
-        return jsonify({'error': 'Numeric fields must be valid numbers', 'code': 'validation_error'}), 400
-
-    # Auto-calculate total cost if not provided
-    if session.kwh_added and session.cost_per_kwh and not session.total_cost:
-        session.total_cost = round(session.kwh_added * session.cost_per_kwh, 2)
-
-    db.session.add(session)
-    db.session.commit()
-
-    return jsonify(session.to_dict()), 201
+    return jsonify(session.to_dict()), (201 if created else 200)
 
 
 @bp.route('/v1/charging/<int:session_id>', methods=['GET'])
@@ -1607,10 +1586,18 @@ def refresh_vehicle_tessie(vehicle_id):
     success, result = TessieService.get_vehicle_state(vehicle.tessie_vin)
 
     if success:
+        now = utcnow()
         vehicle.tessie_last_odometer = result['odometer_km']
         vehicle.tessie_battery_level = result.get('battery_level')
         vehicle.tessie_battery_range = result.get('battery_range_km')
-        vehicle.tessie_last_updated = utcnow()
+        vehicle.tessie_last_updated = now
+        vehicle.telemetry_enabled = True
+        vehicle.telemetry_source = 'Tessie'
+        vehicle.telemetry_odometer = result['odometer_km']
+        vehicle.telemetry_battery_level = result.get('battery_level')
+        vehicle.telemetry_battery_range = result.get('battery_range_km')
+        vehicle.telemetry_charging_state = result.get('charging_state')
+        vehicle.telemetry_last_updated = now
 
         db.session.commit()
 

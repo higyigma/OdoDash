@@ -18,6 +18,8 @@ data-reading-label="{{ vehicle.get_reading_label() }}"
 data-hours-metered="{{ 'true' if vehicle.tracks_hours() else 'false' }}"
 data-uses-tessie="{{ 'true' if vehicle.uses_tessie_odometer() else 'false' }}"
 data-tessie-odometer="{% if vehicle.tessie_last_odometer %}{% if vehicle.get_effective_odometer_unit() == 'mi' %}{{ (vehicle.tessie_last_odometer * 0.621371)|round|int }}{% else %}{{ vehicle.tessie_last_odometer|round|int }}{% endif %}{% endif %}"
+data-uses-telemetry="{{ 'true' if vehicle.uses_telemetry_odometer() else 'false' }}"
+data-telemetry-odometer="{{ vehicle.get_live_odometer(vehicle.get_effective_odometer_unit()) or '' }}"
 data-primary-fuel="{{ vehicle.fuel_type }}"
 data-secondary-fuel="{{ vehicle.secondary_fuel_type or '' }}"
 data-bi-fuel="{{ 'true' if vehicle.declares_second_fuel() else 'false' }}"
@@ -322,6 +324,8 @@ function updateVehicleOdometer() {
 
     const usesTessie = selectedOption.getAttribute('data-uses-tessie') === 'true';
     const tessieOdometer = selectedOption.getAttribute('data-tessie-odometer');
+    const usesTelemetry = selectedOption.getAttribute('data-uses-telemetry') === 'true';
+    const telemetryOdometer = selectedOption.getAttribute('data-telemetry-odometer');
     const lastOdometer = selectedOption.getAttribute('data-last-odometer');
     const odometerUnit = selectedOption.getAttribute('data-odometer-unit') || '{{ current_user.distance_unit }}';
 
@@ -353,8 +357,10 @@ function updateVehicleOdometer() {
         tessieBadge.classList.add('hidden');
         tessieNote.classList.add('hidden');
         odometerInput.readOnly = false;
-        // Don't clear value if editing existing log
-        if (!odometerInput.value) {
+        // Pre-fill from live telemetry if empty, without locking manual edits
+        if (!isEditing && usesTelemetry && telemetryOdometer && !odometerInput.value) {
+            odometerInput.value = Math.round(parseFloat(telemetryOdometer));
+        } else if (!odometerInput.value) {
             odometerInput.value = '';
         }
     }

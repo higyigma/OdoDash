@@ -126,7 +126,7 @@
         <section class="ds-card settings-card ha-step">
             <header class="settings-card__head">
                 <h3 class="settings-card__title"><span class="ha-step__num" aria-hidden="true">1</span> {{ _('Create a Home Assistant key') }}</h3>
-                <p class="settings-card__hint">{{ _('This key can only read your vehicles and log fuel. It cannot change or delete anything else.') }}</p>
+                <p class="settings-card__hint">{{ _('This key can read your vehicles, log fuel and charging, and update live telemetry. It cannot delete records.') }}</p>
             </header>
             <div class="settings-card__body">
             {% if ha_key %}
@@ -207,13 +207,29 @@
       - total_fuel_cost</code></pre>
                 <div>{{ button(_('Copy configuration'), variant='secondary', size='sm', icon_name='copy', attrs={'onclick': 'copyHAConfig()'}) }}</div>
                 <dl class="integration-endpoints">
-                    <div><dt><code>/api/ha/overview</code></dt><dd>{{ _('Every vehicle with stats and alerts') }}</dd></div>
+                    <div><dt><code>/api/ha/overview</code></dt><dd>{{ _('Every vehicle with stats, telemetry, and alerts') }}</dd></div>
                     <div><dt><code>/api/ha/status</code></dt><dd>{{ _('API health check') }}</dd></div>
                     <div><dt><code>/api/ha/vehicles</code></dt><dd>{{ _('List all vehicles') }}</dd></div>
                     <div><dt><code>/api/ha/vehicles/{id}/stats</code></dt><dd>{{ _('Vehicle statistics') }}</dd></div>
+                    <div><dt><code>/api/ha/vehicles/{id}/telemetry</code></dt><dd>{{ _('Push live odometer, battery level, range, and charging state') }}</dd></div>
+                    <div><dt><code>/api/ha/charging/add</code></dt><dd>{{ _('Log an EV charging session (auto-estimates kWh from SoC if battery capacity is set)') }}</dd></div>
                     <div><dt><code>/api/ha/alerts</code></dt><dd>{{ _('Upcoming reminders') }}</dd></div>
                     <div><dt><code>/api/ha/summary</code></dt><dd>{{ _('Combined summary') }}</dd></div>
                 </dl>
+                <p class="settings-row__hint" style="margin-top: 12px">{{ _('Push live EV telemetry from Home Assistant (e.g. Subaru Connect / ha-toyota-na) using rest_command:') }}</p>
+                <pre class="settings-code settings-code--block"><code>rest_command:
+  ododash_push_telemetry:
+    url: "{{ ha_url }}/api/ha/vehicles/1/telemetry"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ ha_key or 'YOUR_HOME_ASSISTANT_KEY' }}"
+      Content-Type: "application/json"
+    payload: &gt;
+      {"odometer": {{ '{{' }} states('sensor.solterra_odometer') | float {{ '}}' }},
+       "battery_level": {{ '{{' }} states('sensor.solterra_ev_battery') | int {{ '}}' }},
+       "battery_range": {{ '{{' }} states('sensor.solterra_ev_range') | float {{ '}}' }},
+       "charging_state": "{{ '{{' }} states('sensor.solterra_charging_plug') {{ '}}' }}",
+       "source": "Subaru Connect"}</code></pre>
             </div>
         </details>
     </div>

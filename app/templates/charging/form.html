@@ -20,6 +20,8 @@
         {% call(v) vehicle_picker(vehicles, form_vehicle) -%}
         data-uses-tessie="{{ 'true' if v.uses_tessie_odometer() else 'false' }}" data-odometer-unit="{{ v.get_reading_unit() }}" data-reading-label="{{ v.get_reading_label() }}"
         data-tessie-odometer="{% if v.tessie_last_odometer %}{% if current_user.distance_unit == 'mi' %}{{ (v.tessie_last_odometer * 0.621371)|round|int }}{% else %}{{ v.tessie_last_odometer|round|int }}{% endif %}{% endif %}"
+        data-uses-telemetry="{{ 'true' if v.uses_telemetry_odometer() else 'false' }}"
+        data-telemetry-odometer="{{ v.get_live_odometer(v.get_effective_odometer_unit()) or '' }}"
         {%- endcall %}
         <div class="form-grid form-grid--3">
             <div class="ds-field">
@@ -174,10 +176,12 @@ document.addEventListener('DOMContentLoaded', function () {
         if (v.dataset.readingLabel) document.getElementById('odometer-reading-label').textContent = v.dataset.readingLabel;
         // Tessie only knows today's reading, so a past session keeps its own.
         var tessie = !isEditing && v.dataset.usesTessie === 'true' && v.dataset.tessieOdometer;
+        var telemetry = !isEditing && !tessie && v.dataset.usesTelemetry === 'true' && v.dataset.telemetryOdometer;
         document.getElementById('tessie-odometer-badge').hidden = !tessie;
         document.getElementById('tessie-odometer-note').hidden = !tessie;
         odometer.readOnly = !!tessie;
         if (tessie) odometer.value = Math.round(parseFloat(v.dataset.tessieOdometer));
+        else if (telemetry && !odometer.value) odometer.value = Math.round(parseFloat(v.dataset.telemetryOdometer));
     }
     form.querySelectorAll('[name="vehicle_id"]').forEach(function (el) { el.addEventListener('change', updateVehicle); });
     updateVehicle();

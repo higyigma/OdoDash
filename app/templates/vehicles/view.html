@@ -391,32 +391,51 @@
 </section>
 {% endif %}
 
-{% if vehicle.tessie_enabled and vehicle.tessie_vin and tessie_configured %}
-<section class="ds-card" id="tessie-section">
+{% set is_tessie_live = vehicle.tessie_enabled and vehicle.tessie_vin and tessie_configured %}
+{% if is_tessie_live or vehicle.has_live_status() %}
+{% set live_odometer = vehicle.get_live_odometer(vehicle.get_effective_odometer_unit()) %}
+{% set live_battery = vehicle.get_live_battery_level() %}
+{% set live_range = vehicle.get_live_battery_range(vehicle.get_effective_odometer_unit()) %}
+{% set live_updated = vehicle.get_live_last_updated() %}
+{% set live_source = vehicle.get_live_source_label() %}
+<section class="ds-card" id="{{ 'tessie-section' if is_tessie_live else 'telemetry-section' }}">
     <div class="ds-card__header">
-        <h2 class="ds-card__title">{{ _('Tessie Status') }} {{ badge(_('Live'), 'success') }}</h2>
+        <h2 class="ds-card__title">{{ _('Tessie Status') if is_tessie_live else _('Live Telemetry') }} {{ badge(live_source or _('Live'), 'success') }}</h2>
+        {% if is_tessie_live %}
         <div style="display: flex; flex-wrap: wrap; gap: 8px">
             {% if feature_enabled('charging') %}<button type="button" onclick="importTessieCharges({{ vehicle.id }})" id="tessie-import-btn" class="ds-btn ds-btn--secondary ds-btn--sm">{{ _('Import Charges') }}</button>{% endif %}
             <button type="button" onclick="refreshTessieStatus({{ vehicle.id }})" id="tessie-refresh-btn" class="ds-btn ds-btn--secondary ds-btn--sm">{{ icon('repeat', 16) }}{{ _('Refresh') }}</button>
         </div>
+        {% endif %}
     </div>
     <div class="ds-card__body">
-        {% if vehicle.tessie_last_updated %}
+        {% if live_updated %}
         {% set miles = vehicle.get_effective_odometer_unit() == 'mi' %}
         <dl class="ds-facts">
-            <div><dt>{{ _('Odometer') }}</dt><dd>{% if vehicle.tessie_last_odometer %}{{ ((vehicle.tessie_last_odometer * 0.621371) if miles else vehicle.tessie_last_odometer)|groupnum }} <span>{{ 'mi' if miles else 'km' }}</span>{% else %}-{% endif %}</dd></div>
-            <div><dt>{{ _('Battery Level') }}</dt><dd>{% if vehicle.tessie_battery_level is not none %}{{ vehicle.tessie_battery_level }}<span>%</span>{% else %}-{% endif %}</dd></div>
-            <div><dt>{{ _('Est. Range') }}</dt><dd>{% if vehicle.tessie_battery_range %}{{ ((vehicle.tessie_battery_range * 0.621371) if miles else vehicle.tessie_battery_range)|groupnum }} <span>{{ 'mi' if miles else 'km' }}</span>{% else %}-{% endif %}</dd></div>
-            <div><dt>{{ _('VIN') }}</dt><dd class="ds-mono" style="font-size: var(--ds-text-sm)">{{ vehicle.tessie_vin }}</dd></div>
+            <div><dt>{{ _('Odometer') }}</dt><dd>{% if live_odometer is not none %}{{ live_odometer|groupnum }} <span>{{ 'mi' if miles else 'km' }}</span>{% else %}-{% endif %}</dd></div>
+            {% if live_battery is not none or vehicle.is_electric() %}
+            <div><dt>{{ _('Battery Level') }}</dt><dd>{% if live_battery is not none %}{{ live_battery }}<span>%</span>{% else %}-{% endif %}</dd></div>
+            <div><dt>{{ _('Est. Range') }}</dt><dd>{% if live_range is not none %}{{ live_range|round|int|groupnum }} <span>{{ 'mi' if miles else 'km' }}</span>{% else %}-{% endif %}</dd></div>
+            {% endif %}
+            {% if vehicle.telemetry_charging_state %}
+            <div><dt>{{ _('Charging State') }}</dt><dd>{{ vehicle.telemetry_charging_state.replace('_', ' ')|title }}</dd></div>
+            {% endif %}
+            {% if vehicle.tessie_vin or vehicle.vin %}
+            <div><dt>{{ _('VIN') }}</dt><dd class="ds-mono" style="font-size: var(--ds-text-sm)">{{ vehicle.tessie_vin or vehicle.vin }}</dd></div>
+            {% endif %}
         </dl>
-        {% if vehicle.tessie_battery_level is not none %}
-        <div class="vp-annual__bar" aria-hidden="true"><div class="vp-annual__fill{% if vehicle.tessie_battery_level <= 20 %} vp-annual__fill--danger{% elif vehicle.tessie_battery_level <= 50 %} vp-annual__fill--warning{% endif %}" style="width: {{ vehicle.tessie_battery_level }}%"></div></div>
+        {% if live_battery is not none %}
+        <div class="vp-annual__bar" aria-hidden="true"><div class="vp-annual__fill{% if live_battery <= 20 %} vp-annual__fill--danger{% elif live_battery <= 50 %} vp-annual__fill--warning{% endif %}" style="width: {{ live_battery }}%"></div></div>
         {% endif %}
-        <p class="ds-muted" style="margin: 14px 0 0; font-size: var(--ds-text-xs)">{{ _('Last updated') }}: {{ vehicle.tessie_last_updated|format_date('long_datetime') }}</p>
+        <p class="ds-muted" style="margin: 14px 0 0; font-size: var(--ds-text-xs)">{{ _('Last updated') }}: {{ live_updated|format_date('long_datetime') }}</p>
         {% else %}
         <div class="ds-empty" style="padding: 12px">
+            {% if is_tessie_live %}
             <p class="ds-empty__text">{{ _('No Tessie data available for this vehicle yet.') }}</p>
             <div class="ds-empty__action"><button type="button" onclick="refreshTessieStatus({{ vehicle.id }})" class="ds-btn ds-btn--primary">{{ _('Fetch from Tessie') }}</button></div>
+            {% else %}
+            <p class="ds-empty__text">{{ _('No live telemetry received for this vehicle yet. Push updates from Home Assistant or the API.') }}</p>
+            {% endif %}
         </div>
         {% endif %}
         <div id="tessie-error" class="hidden ds-attention ds-attention--danger" style="margin-top: 12px"></div>

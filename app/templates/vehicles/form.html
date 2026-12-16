@@ -102,10 +102,18 @@
                 <p class="form-hint">{{ _('Optional. Use for vehicles with a secondary fluid to track, e.g. AdBlue alongside Diesel.') }}</p>
             </div>
         </div>
-        <div class="ds-field">
-            <label class="ds-field__label" for="tank_capacity">{{ _('Tank Capacity (L)') }}</label>
-            <input type="number" name="tank_capacity" id="tank_capacity" class="ds-control" inputmode="decimal" step="0.1"
-                   value="{{ vehicle.tank_capacity if vehicle and vehicle.tank_capacity is not none else '' }}" placeholder="{{ _('e.g., 50') }}">
+        <div class="form-grid">
+            <div class="ds-field">
+                <label class="ds-field__label" for="tank_capacity">{{ _('Tank Capacity (L)') }}</label>
+                <input type="number" name="tank_capacity" id="tank_capacity" class="ds-control" inputmode="decimal" step="0.1"
+                       value="{{ vehicle.tank_capacity if vehicle and vehicle.tank_capacity is not none else '' }}" placeholder="{{ _('e.g., 50') }}">
+            </div>
+            <div class="ds-field">
+                <label class="ds-field__label" for="battery_capacity">{{ _('Battery Capacity (kWh)') }}</label>
+                <input type="number" name="battery_capacity" id="battery_capacity" class="ds-control" inputmode="decimal" step="0.1" min="0"
+                       value="{{ vehicle.battery_capacity if vehicle and vehicle.battery_capacity is not none else '' }}" placeholder="{{ _('e.g., 72.8') }}">
+                <p class="form-hint">{{ _('Optional. Used to estimate kWh added from state-of-charge percentages.') }}</p>
+            </div>
         </div>
         <div class="form-grid">
             <fieldset class="ds-field">
@@ -161,6 +169,23 @@
         </label>
     </section>
     {% endif %}
+
+    <section class="ds-card form-section" id="telemetry-section" aria-labelledby="telemetry-title">
+        <h2 class="form-section__title" id="telemetry-title">{{ icon('gauge', 16) }} {{ _('Live Telemetry') }}</h2>
+        <p class="form-hint">{{ _('Receive live odometer, battery, and charging state updates from Home Assistant or the REST API.') }}</p>
+        <div class="ds-field">
+            <label class="ds-field__label" for="telemetry_source">{{ _('Telemetry Source') }}</label>
+            <input type="text" name="telemetry_source" id="telemetry_source" class="ds-control" maxlength="50"
+                   value="{{ vehicle.telemetry_source if vehicle and vehicle.telemetry_source else '' }}" placeholder="{{ _('e.g., Subaru Connect, Home Assistant') }}">
+        </div>
+        <label class="ds-switch">
+            <input type="checkbox" name="telemetry_enabled" id="telemetry_enabled"{% if vehicle and vehicle.telemetry_enabled %} checked{% endif %}>
+            {{ _('Use live telemetry for odometer tracking and form prefill') }}
+        </label>
+        {% if vehicle and vehicle.telemetry_enabled %}
+        <p class="form-hint">{{ badge(_('Live telemetry active'), 'success') }}</p>
+        {% endif %}
+    </section>
 
     {% if tessie_configured %}
     <section class="ds-card form-section" id="tessie-section"{% if not vehicle or vehicle.fuel_type != 'electric' %} hidden{% endif %} aria-labelledby="tessie-title">

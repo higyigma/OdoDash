@@ -10,6 +10,11 @@ This file starts at 0.28.0. Notes for earlier releases are on the
 
 ## [Unreleased]
 
+### Added
+
+- Generalized live vehicle telemetry (`odometer`, `battery_level`, `battery_range`, `charging_state`) for any vehicle, fed via `POST /api/v1/vehicles/<id>/telemetry` or `POST /api/ha/vehicles/<id>/telemetry` (e.g. Home Assistant integrations like Subaru Connect / `ha-toyota-na`), alongside existing Tessie support.
+- Home Assistant charging log endpoint (`POST /api/ha/charging/add`), `external_id` deduplication on charging sessions, editable `Battery Capacity (kWh)` on the vehicle form, and automatic `kwh_added` estimation from `start_soc` and `end_soc` when `kwh_added` is omitted.
+
 ### Fixed
 
 - The Trips list excludes archived vehicles from its filters, trip rows and statistics (#81).

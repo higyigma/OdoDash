@@ -49,6 +49,7 @@ ENDPOINT_SCOPES = {
     'api.api_create_vehicle': 'vehicles',
     'api.api_update_vehicle': 'vehicles',
     'api.api_delete_vehicle': 'vehicles',
+    'api.api_update_vehicle_telemetry': 'vehicles',
     'api.refresh_vehicle_dvla': 'vehicles',
     'api.refresh_vehicle_tessie': 'vehicles',
     'api.dvla_lookup': 'vehicles',
@@ -74,6 +75,8 @@ ENDPOINT_SCOPES = {
     'api.import_hammond': 'import',
     'api.import_tessie_charges': 'import',
     'homeassistant.add_fuel': 'fuel',
+    'homeassistant.add_charging': 'charging',
+    'homeassistant.update_telemetry': 'vehicles',
 }
 
 # Writes that concern the account itself rather than vehicle data, and so are

@@ -37,6 +37,7 @@ from app.models import (
     User, Vehicle, FuelLog, Expense, MaintenanceSchedule,
     RecurringExpense, Document, Reminder, ChargingSession
 )
+from app.services.telemetry import apply_vehicle_telemetry, create_charging_session_from_payload
 from datetime import date, timedelta
 from sqlalchemy import func
 from config import APP_VERSION
@@ -487,6 +488,7 @@ def overview(user):
             'last_fill_volume': stats['last_fill_volume'],
             'last_fill_cost': stats['last_fill_cost'],
             'last_charge': _last_charge(v),
+            'telemetry': v.to_dict()['telemetry'],
             'alerts': [a for a in all_alerts if a['vehicle_id'] == v.id],
         })
 
@@ -549,3 +551,59 @@ def add_fuel(user):
         db.session.rollback()
         current_app.logger.exception('Home Assistant fuel log could not be saved')
         return jsonify({'error': 'Could not save the fuel log'}), 500
+
+
+@bp.route('/vehicles/<int:vehicle_id>/telemetry', methods=['POST'])
+@token_required
+def update_telemetry(vehicle_id, user):
+    """Push live vehicle telemetry (odometer, battery %, range, charging state) from Home Assistant."""
+    vehicle = _find_vehicle(user, vehicle_id)
+    if not vehicle:
+        return jsonify({'error': 'Vehicle not found'}), 404
+
+    data = request.get_json(silent=True)
+    ok, error = apply_vehicle_telemetry(vehicle, data, default_source='Home Assistant')
+    if not ok:
+        return jsonify({'error': error}), 400
+
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'vehicle_id': vehicle.id,
+        'telemetry': vehicle.to_dict()['telemetry'],
+    }), 200
+
+
+@bp.route('/charging/add', methods=['POST'])
+@token_required
+def add_charging(user):
+    """Log an EV charging session via Home Assistant automation."""
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({'error': 'JSON body required'}), 400
+
+    if 'vehicle_id' not in data:
+        return jsonify({'error': 'Missing required field: vehicle_id'}), 400
+
+    try:
+        vehicle = _find_vehicle(user, int(data['vehicle_id']))
+    except (TypeError, ValueError):
+        vehicle = None
+    if not vehicle:
+        return jsonify({'error': 'Vehicle not found'}), 404
+
+    payload = dict(data)
+    if not payload.get('date'):
+        payload['date'] = date.today().isoformat()
+
+    session, created, error = create_charging_session_from_payload(vehicle, user, payload)
+    if error is not None:
+        message, _code, status = error
+        return jsonify({'error': message}), status
+
+    return jsonify({
+        'success': True,
+        'id': session.id,
+        'created': created,
+        'session': session.to_dict(),
+    }), (201 if created else 200)

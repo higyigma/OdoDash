@@ -379,6 +379,15 @@ class Vehicle(db.Model):
     tessie_battery_range = db.Column(db.Float)  # Last fetched range in km
     tessie_last_updated = db.Column(db.DateTime)  # When Tessie data was last fetched
 
+    # Generalized live vehicle telemetry (Tessie, Home Assistant, etc.)
+    telemetry_enabled = db.Column(db.Boolean, default=False)
+    telemetry_source = db.Column(db.String(50))
+    telemetry_odometer = db.Column(db.Float)  # Last received odometer in km
+    telemetry_battery_level = db.Column(db.Integer)  # Last received battery %
+    telemetry_battery_range = db.Column(db.Float)  # Last received range in km
+    telemetry_charging_state = db.Column(db.String(40))
+    telemetry_last_updated = db.Column(db.DateTime)
+
     # Annual mileage tracking
     annual_mileage_limit = db.Column(db.Float, nullable=True)
     annual_mileage_start_date = db.Column(db.Date, nullable=True)
@@ -595,6 +604,11 @@ class Vehicle(db.Model):
                 endpoint = _distance_in(self.tessie_last_odometer, 'km', self.get_effective_odometer_unit())
             else:
                 endpoint = max(readings, default=baseline)
+                if not self.tracks_hours() and self.uses_telemetry_odometer() and self.telemetry_odometer is not None:
+                    telemetry_endpoint = _distance_in(
+                        self.telemetry_odometer, 'km', self.get_effective_odometer_unit()
+                    )
+                    endpoint = max(endpoint, telemetry_endpoint)
             return self._reading_in(max(0, endpoint - baseline), distance_unit)
 
         if not self.tracks_hours() and self.uses_tessie_odometer() and self.tessie_last_odometer:
@@ -605,6 +619,8 @@ class Vehicle(db.Model):
             return odometer
 
         values = [value for _, value in self.get_odometer_readings()]
+        if not self.tracks_hours() and self.uses_telemetry_odometer() and self.telemetry_odometer is not None:
+            values.append(_distance_in(self.telemetry_odometer, 'km', self.get_effective_odometer_unit()))
         if len(values) < 2:
             return 0
         return self._reading_in(max(values) - min(values), distance_unit)
@@ -916,20 +932,71 @@ class Vehicle(db.Model):
                 self.tessie_vin and
                 TessieService.is_configured())
 
+    def uses_telemetry_odometer(self):
+        """True when generalized live telemetry contributes to odometer tracking."""
+        return bool(self.telemetry_enabled and not self.tracks_hours())
+
+    def uses_live_odometer(self):
+        """True when either Tessie or generalized telemetry tracks the odometer."""
+        return bool(self.uses_tessie_odometer() or self.uses_telemetry_odometer())
+
+    def get_live_odometer(self, distance_unit=None):
+        """Latest live odometer from telemetry or Tessie in ``distance_unit``."""
+        raw_km = self.telemetry_odometer if self.telemetry_odometer is not None else self.tessie_last_odometer
+        if raw_km is None:
+            return None
+        target = distance_unit or self.get_effective_odometer_unit()
+        return round(_distance_in(raw_km, 'km', target))
+
+    def get_live_battery_level(self):
+        """Latest live state-of-charge percentage from telemetry or Tessie."""
+        if self.telemetry_battery_level is not None:
+            return self.telemetry_battery_level
+        return self.tessie_battery_level
+
+    def get_live_battery_range(self, distance_unit=None):
+        """Latest live estimated range from telemetry or Tessie in ``distance_unit``."""
+        raw_km = self.telemetry_battery_range if self.telemetry_battery_range is not None else self.tessie_battery_range
+        if raw_km is None:
+            return None
+        target = distance_unit or self.get_effective_odometer_unit()
+        return _distance_in(raw_km, 'km', target)
+
+    def get_live_last_updated(self):
+        """Timestamp of the latest live telemetry or Tessie update."""
+        return self.telemetry_last_updated or self.tessie_last_updated
+
+    def get_live_source_label(self):
+        """Human-friendly label for the active live telemetry source."""
+        if self.telemetry_source:
+            return self.telemetry_source
+        if self.uses_tessie_odometer():
+            return 'Tessie'
+        return None
+
+    def has_live_status(self):
+        """True when the vehicle has Tessie or generalized telemetry enabled or populated."""
+        return bool(
+            (self.tessie_enabled and self.tessie_vin)
+            or self.telemetry_enabled
+            or self.telemetry_last_updated is not None
+        )
+
     def get_last_odometer(self, distance_unit=None):
         """Get the most recent odometer reading.
 
         If Tessie is enabled for this vehicle, returns the Tessie odometer.
         Otherwise, returns the highest from fuel logs, trips, charging sessions
-        or expenses. Expenses count because a maintenance entry such as an oil
-        change records the odometer at the time of the work (#286).
+        or expenses, plus generalized live telemetry when enabled. Expenses count
+        because a maintenance entry such as an oil change records the odometer
+        at the time of the work (#286).
 
         Args:
-            distance_unit: If provided ('km' or 'mi'), converts Tessie odometer to
+            distance_unit: If provided ('km' or 'mi'), converts live odometer to
                           this unit. When omitted, the vehicle's effective odometer
                           unit is used so the result is comparable with logged
                           odometer values, which are stored in that unit (#245).
-                          Tessie itself reports km internally.
+                          Tessie and telemetry store km internally.
         """
         # If Tessie is enabled, use Tessie odometer exclusively
         if self.uses_tessie_odometer() and self.tessie_last_odometer:
@@ -951,7 +1018,12 @@ class Vehicle(db.Model):
             Expense.odometer.desc()).first()
         expense_odo = last_expense.odometer if last_expense else 0
 
-        return max(fuel_odo, trip_odo, charge_odo, expense_odo)
+        logged = max(fuel_odo, trip_odo, charge_odo, expense_odo)
+        if self.uses_telemetry_odometer() and self.telemetry_odometer is not None:
+            target = distance_unit or self.get_effective_odometer_unit()
+            telemetry_odo = round(_distance_in(self.telemetry_odometer, 'km', target))
+            return max(logged, telemetry_odo)
+        return logged
 
     def get_last_trip_location(self):
         """Get the most recent location based on the last trip.
@@ -1189,8 +1261,19 @@ class Vehicle(db.Model):
             'fuel_type': self.fuel_type,
             'secondary_fuel_type': self.secondary_fuel_type,
             'tank_capacity': self.tank_capacity,
+            'battery_capacity': self.battery_capacity,
             'is_active': self.is_active,
             'created_at': self.created_at.isoformat() if self.created_at else None,
+            'telemetry': {
+                'enabled': bool(self.uses_live_odometer()),
+                'source': self.get_live_source_label(),
+                'odometer': self.get_live_odometer(),
+                'odometer_unit': self.get_reading_unit(),
+                'battery_level': self.get_live_battery_level(),
+                'battery_range': round(r, 1) if (r := self.get_live_battery_range()) is not None else None,
+                'charging_state': self.telemetry_charging_state,
+                'last_updated': updated.isoformat() if (updated := self.get_live_last_updated()) else None,
+            },
             'stats': {
                 'total_fuel_cost': round(self.get_total_fuel_cost(), 2),
                 'total_expense_cost': round(self.get_total_expense_cost(), 2),
@@ -2574,11 +2657,26 @@ class ChargingSession(db.Model):
     notes = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=utcnow)
 
-    # Tessie integration - track imported charges
+    # Tessie / external integration - track imported charges
     tessie_charge_id = db.Column(db.String(50), unique=True, nullable=True)
+    external_id = db.Column(db.String(100), unique=True, nullable=True)
 
     # Relationships
     user = db.relationship('User', backref=db.backref('charging_sessions', lazy='dynamic'))
+
+    @staticmethod
+    def estimate_kwh_added(vehicle, start_soc, end_soc):
+        """Estimate energy added (kWh) from vehicle battery capacity and SOC delta."""
+        if (
+            not vehicle
+            or not vehicle.battery_capacity
+            or vehicle.battery_capacity <= 0
+            or start_soc is None
+            or end_soc is None
+            or end_soc <= start_soc
+        ):
+            return None
+        return round(vehicle.battery_capacity * (end_soc - start_soc) / 100.0, 2)
 
     def to_dict(self):
         """Serialize charging session to dictionary for API"""
@@ -2597,6 +2695,7 @@ class ChargingSession(db.Model):
             'charger_type': self.charger_type,
             'location': self.location,
             'network': self.network,
+            'external_id': self.external_id,
             'notes': self.notes,
             'created_at': self.created_at.isoformat() if self.created_at else None
         }

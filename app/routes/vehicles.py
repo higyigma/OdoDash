@@ -99,6 +99,9 @@ def new():
             fuel_type=request.form.get('fuel_type'),
             secondary_fuel_type=request.form.get('secondary_fuel_type') or None,
             tank_capacity=parse_decimal(request.form.get('tank_capacity')) if request.form.get('tank_capacity') else None,
+            battery_capacity=parse_decimal(request.form.get('battery_capacity')) if request.form.get('battery_capacity') else None,
+            telemetry_enabled=request.form.get('telemetry_enabled') == 'on',
+            telemetry_source=(request.form.get('telemetry_source') or '').strip()[:50] or None,
             notes=request.form.get('notes'),
             annual_mileage_limit=parse_decimal(request.form.get('annual_mileage_limit')) if request.form.get('annual_mileage_limit') else None,
             annual_mileage_start_date=datetime.strptime(request.form.get('annual_mileage_start_date'), '%Y-%m-%d').date() if request.form.get('annual_mileage_start_date') else None,
@@ -358,6 +361,7 @@ def edit(vehicle_id):
         vehicle.fuel_type = request.form.get('fuel_type')
         vehicle.secondary_fuel_type = request.form.get('secondary_fuel_type') or None
         vehicle.tank_capacity = parse_decimal(request.form.get('tank_capacity')) if request.form.get('tank_capacity') else None
+        vehicle.battery_capacity = parse_decimal(request.form.get('battery_capacity')) if request.form.get('battery_capacity') else None
         vehicle.notes = request.form.get('notes')
         vehicle.annual_mileage_limit = parse_decimal(request.form.get('annual_mileage_limit')) if request.form.get('annual_mileage_limit') else None
         vehicle.annual_mileage_start_date = datetime.strptime(request.form.get('annual_mileage_start_date'), '%Y-%m-%d').date() if request.form.get('annual_mileage_start_date') else None
@@ -368,9 +372,11 @@ def edit(vehicle_id):
         if submitted_purpose in dict(TRIP_PURPOSES):
             vehicle.default_trip_purpose = submitted_purpose
 
-        # Handle Tessie integration fields
+        # Handle Tessie and generalized telemetry integration fields
         vehicle.tessie_vin = request.form.get('tessie_vin') or None
         vehicle.tessie_enabled = request.form.get('tessie_enabled') == 'on'
+        vehicle.telemetry_enabled = request.form.get('telemetry_enabled') == 'on'
+        vehicle.telemetry_source = (request.form.get('telemetry_source') or '').strip()[:50] or None
 
         # Handle image upload
         replaced_image = None
